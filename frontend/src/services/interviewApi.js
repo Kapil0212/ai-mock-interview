@@ -1,25 +1,69 @@
 const API_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000";
 
-export async function generateQuestions(config) {
+async function request(path, method = "GET", body) {
   const response = await fetch(
-    `${API_URL}/api/interview/questions`,
+    `${API_URL}/api/interview${path}`,
     {
-      method: "POST",
+      method,
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(config)
+      signal: AbortSignal.timeout(90000),
+      ...(body !== undefined
+        ? { body: JSON.stringify(body) }
+        : {})
     }
   );
 
   const data = await response.json();
 
   if (!response.ok || !data.success) {
-    throw new Error(
-      data.message || "Failed to generate questions"
-    );
+    throw new Error(data.message || "Request failed");
   }
 
+  return data;
+}
+
+export async function generateQuestions(config) {
+  const data = await request("/questions", "POST", config);
   return data.questions;
+}
+
+export async function createSession(config) {
+  const data = await request("/sessions", "POST", config);
+  return data.session;
+}
+
+export async function getSession(id) {
+  const data = await request(`/sessions/${id}`);
+  return data.session;
+}
+
+export async function submitAnswer(id, answer) {
+  const data = await request(
+    `/sessions/${id}/answers`,
+    "POST",
+    answer
+  );
+
+  return data.session;
+}
+
+export async function endSession(id) {
+  const data = await request(
+    `/sessions/${id}/end`,
+    "POST"
+  );
+
+  return data.session;
+}
+
+export async function evaluateSession(id) {
+  const data = await request(
+    `/sessions/${id}/evaluate`,
+    "POST"
+  );
+
+  return data.evaluation;
 }

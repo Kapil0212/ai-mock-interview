@@ -13,69 +13,84 @@ import {
   endSession
 } from "../services/sessionService.js";
 
+import {
+  evaluateSession
+} from "../services/evaluationService.js";
+
 const router = express.Router();
 
-const allowedRoles = [
+const roles = [
   "Frontend Developer",
   "Backend Developer",
   "Full Stack Developer",
   "Software Engineer"
 ];
 
-const allowedSkills = Object.keys(technicalQuestions);
+const skills = Object.keys(technicalQuestions);
 
-const allowedTopics = [
+const topics = [
   "Technical",
   ...Object.keys(topicQuestions)
 ];
 
-function validSelection(values, allowedValues) {
+function validSelection(values, allowed) {
   return (
     Array.isArray(values) &&
     values.length > 0 &&
     new Set(values).size === values.length &&
-    values.every((value) => allowedValues.includes(value))
+    values.every((value) => allowed.includes(value))
   );
 }
 
 function validateConfig(config) {
-  if (!config) return false;
-
-  return (
-    validSelection(config.roles, allowedRoles) &&
-    validSelection(config.skills, allowedSkills) &&
-    validSelection(config.topics, allowedTopics) &&
+  return config &&
+    validSelection(config.roles, roles) &&
+    validSelection(config.skills, skills) &&
+    validSelection(config.topics, topics) &&
     ["Easy", "Medium", "Hard"].includes(config.difficulty) &&
-    [3, 5, 10].includes(config.questionCount)
-  );
+    [3, 5, 10].includes(config.questionCount);
 }
 
 function handleError(res, error) {
-  if (error.message === "Session not found") {
+  const message = error.message;
+
+  if (message === "Session not found") {
     return res.status(404).json({
       success: false,
-      message: error.message
+      message
     });
   }
 
   if (
-    error.message === "Invalid question order" ||
-    error.message === "Interview is already completed" ||
-    error.message.startsWith("Not enough questions")
+    message === "Invalid question order" ||
+    message === "Interview is already completed" ||
+    message === "Complete the interview first" ||
+    message.startsWith("Not enough questions")
   ) {
     return res.status(400).json({
       success: false,
-      message: error.message
+      message
     });
   }
 
-  console.error(error);
+  console.error(message);
 
   return res.status(500).json({
     success: false,
-    message: "Internal server error"
+    message: "Request failed. Please try again."
   });
 }
+
+router.param("sessionId", (req, res, next, id) => {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid session ID"
+    });
+  }
+
+  next();
+});
 
 router.post("/questions", async (req, res) => {
   try {
@@ -88,12 +103,9 @@ router.post("/questions", async (req, res) => {
 
     const questions = await getQuestions(req.body);
 
-    return res.json({
-      success: true,
-      questions
-    });
+    res.json({ success: true, questions });
   } catch (error) {
-    return handleError(res, error);
+    handleError(res, error);
   }
 });
 
@@ -122,12 +134,12 @@ router.post("/sessions", async (req, res) => {
       questionCount
     });
 
-    return res.status(201).json({
+    res.status(201).json({
       success: true,
       session
     });
   } catch (error) {
-    return handleError(res, error);
+    handleError(res, error);
   }
 });
 
@@ -135,72 +147,70 @@ router.get("/sessions/:sessionId", async (req, res) => {
   try {
     const session = await getSession(req.params.sessionId);
 
-    return res.json({
-      success: true,
-      session
-    });
+    res.json({ success: true, session });
   } catch (error) {
-    return handleError(res, error);
+    handleError(res, error);
   }
 });
 
-router.post(
-  "/sessions/:sessionId/answers",
-  async (req, res) => {
-    try {
-      const {
-        questionId,
-        transcript = "",
-        skipped = false
-      } = req.body || {};
+router.post("/sessions/:sessionId/answers", async (req, res) => {
+  try {
+    const {
+      questionId,
+      transcript = "",
+      skipped = false
+    } = req.body || {};
 
-      if (
-        typeof questionId !== "string" ||
-        !questionId ||
-        typeof transcript !== "string" ||
-        typeof skipped !== "boolean" ||
-        transcript.length > 20000 ||
-        (!skipped && !transcript.trim())
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid answer"
-        });
-      }
-
-      const session = await submitAnswer(
-        req.params.sessionId,
-        questionId,
-        transcript,
-        skipped
-      );
-
-      return res.json({
-        success: true,
-        session
+    if (
+      typeof questionId !== "string" ||
+      !questionId ||
+      typeof transcript !== "string" ||
+      typeof skipped !== "boolean" ||
+      transcript.length > 20000 ||
+      (!skipped && !transcript.trim())
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid answer"
       });
-    } catch (error) {
-      return handleError(res, error);
     }
-  }
-);
 
-router.post(
-  "/sessions/:sessionId/end",
-  async (req, res) => {
-    try {
-      const session = await endSession(
-        req.params.sessionId
-      );
+    const session = await submitAnswer(
+      req.params.sessionId,
+      questionId,
+      transcript,
+      skipped
+    );
 
-      return res.json({
-        success: true,
-        session
-      });
-    } catch (error) {
-      return handleError(res, error);
-    }
+    res.json({ success: true, session });
+  } catch (error) {
+    handleError(res, error);
   }
-);
+});
+
+router.post("/sessions/:sessionId/end", async (req, res) => {
+  try {
+    const session = await endSession(req.params.sessionId);
+
+    res.json({ success: true, session });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
+
+router.post("/sessions/:sessionId/evaluate", async (req, res) => {
+  try {
+    const evaluation = await evaluateSession(
+      req.params.sessionId
+    );
+
+    res.json({
+      success: true,
+      evaluation
+    });
+  } catch (error) {
+    handleError(res, error);
+  }
+});
 
 export default router;
