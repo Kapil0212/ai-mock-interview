@@ -1,13 +1,14 @@
 import { useState } from "react";
+import { generateQuestions } from "../services/interviewApi";
 
-const availableRoles = [
+const roles = [
   "Frontend Developer",
   "Backend Developer",
   "Full Stack Developer",
-  "Software Engineer",
+  "Software Engineer"
 ];
 
-const availableSkills = [
+const skills = [
   "HTML",
   "CSS",
   "JavaScript",
@@ -16,181 +17,236 @@ const availableSkills = [
   "Express.js",
   "MongoDB",
   "SQL",
-  "DSA",
+  "DSA"
 ];
 
-const availableTopics = [
+const topics = [
   "Technical",
   "Projects",
   "HR",
   "Behavioral",
-  "Problem Solving",
+  "Problem Solving"
 ];
 
 function InterviewSetup() {
-  const [roles, setRoles] = useState([]);
-  const [skills, setSkills] = useState([]);
-  const [topics, setTopics] = useState([]);
+  const [selectedRoles, setSelectedRoles] = useState([]);
+  const [selectedSkills, setSelectedSkills] = useState([]);
+  const [selectedTopics, setSelectedTopics] = useState([]);
   const [difficulty, setDifficulty] = useState("Medium");
   const [questionCount, setQuestionCount] = useState(5);
-  const [showSummary, setShowSummary] = useState(false);
 
-  function toggleSelection(item, setSelection) {
-    setSelection((previous) =>
-      previous.includes(item)
-        ? previous.filter((value) => value !== item)
-        : [...previous, item]
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [questions, setQuestions] = useState([]);
+
+  function toggleSelection(value, setter) {
+    setter((previous) =>
+      previous.includes(value)
+        ? previous.filter((item) => item !== value)
+        : [...previous, value]
     );
-
-    setShowSummary(false);
   }
 
-  const isValid =
-    roles.length > 0 &&
-    skills.length > 0 &&
-    topics.length > 0;
+  async function handleStartInterview() {
+    if (loading) return;
 
-  function handleSubmit(e) {
-    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setQuestions([]);
 
-    if (isValid) {
-      setShowSummary(true);
+    try {
+      const generatedQuestions = await generateQuestions({
+        roles: selectedRoles,
+        skills: selectedSkills,
+        topics: selectedTopics,
+        difficulty,
+        questionCount: Number(questionCount)
+      });
+
+      setQuestions(generatedQuestions);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setLoading(false);
     }
   }
 
   return (
-    <div className="setup-container">
-      <div className="setup-card">
-        <span className="tag">AI MOCK INTERVIEW</span>
+    <div className="interview-container">
+      <h1>AI Mock Interview</h1>
 
-        <h1>Prepare for your next interview</h1>
+      <p className="subtitle">
+        Configure your interview and practice your skills.
+      </p>
 
-        <p className="subtitle">
-          Customize your interview based on your career goals.
+      <fieldset disabled={loading}>
+        <legend>Select Job Roles</legend>
+
+        <div className="options">
+          {roles.map((role) => (
+            <button
+              key={role}
+              type="button"
+              className={`option-button ${
+                selectedRoles.includes(role) ? "selected" : ""
+              }`}
+              onClick={() =>
+                toggleSelection(role, setSelectedRoles)
+              }
+            >
+              {role}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset disabled={loading}>
+        <legend>Select Skills</legend>
+
+        <div className="options">
+          {skills.map((skill) => (
+            <button
+              key={skill}
+              type="button"
+              className={`option-button ${
+                selectedSkills.includes(skill) ? "selected" : ""
+              }`}
+              onClick={() =>
+                toggleSelection(skill, setSelectedSkills)
+              }
+            >
+              {skill}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset disabled={loading}>
+        <legend>Select Topics</legend>
+
+        <div className="options">
+          {topics.map((topic) => (
+            <button
+              key={topic}
+              type="button"
+              className={`option-button ${
+                selectedTopics.includes(topic) ? "selected" : ""
+              }`}
+              onClick={() =>
+                toggleSelection(topic, setSelectedTopics)
+              }
+            >
+              {topic}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="form-group">
+        <label htmlFor="difficulty">Difficulty Level</label>
+
+        <select
+          id="difficulty"
+          value={difficulty}
+          disabled={loading}
+          onChange={(event) =>
+            setDifficulty(event.target.value)
+          }
+        >
+          <option value="Easy">Easy</option>
+          <option value="Medium">Medium</option>
+          <option value="Hard">Hard</option>
+        </select>
+      </div>
+
+      <div className="form-group">
+        <label htmlFor="questionCount">
+          Number of Questions
+        </label>
+
+        <select
+          id="questionCount"
+          value={questionCount}
+          disabled={loading}
+          onChange={(event) =>
+            setQuestionCount(Number(event.target.value))
+          }
+        >
+          <option value={3}>3 Questions</option>
+          <option value={5}>5 Questions</option>
+          <option value={10}>10 Questions</option>
+        </select>
+      </div>
+
+      <div className="summary">
+        <h2>Interview Summary</h2>
+
+        <p>
+          <strong>Roles:</strong>{" "}
+          {selectedRoles.join(", ") || "Not selected"}
         </p>
 
-        <form onSubmit={handleSubmit}>
-          <fieldset className="form-group">
-            <legend>Select Job Roles</legend>
+        <p>
+          <strong>Skills:</strong>{" "}
+          {selectedSkills.join(", ") || "Not selected"}
+        </p>
 
-            <div className="options-container">
-              {availableRoles.map((role) => (
-                <button
-                  type="button"
-                  key={role}
-                  aria-pressed={roles.includes(role)}
-                  className={`option-btn ${
-                    roles.includes(role) ? "selected" : ""
-                  }`}
-                  onClick={() => toggleSelection(role, setRoles)}
-                >
-                  {role}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+        <p>
+          <strong>Topics:</strong>{" "}
+          {selectedTopics.join(", ") || "Not selected"}
+        </p>
 
-          <fieldset className="form-group">
-            <legend>Select Skills</legend>
+        <p>
+          <strong>Difficulty:</strong> {difficulty}
+        </p>
 
-            <div className="options-container">
-              {availableSkills.map((skill) => (
-                <button
-                  type="button"
-                  key={skill}
-                  aria-pressed={skills.includes(skill)}
-                  className={`option-btn ${
-                    skills.includes(skill) ? "selected" : ""
-                  }`}
-                  onClick={() => toggleSelection(skill, setSkills)}
-                >
-                  {skill}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="form-group">
-            <legend>Select Interview Topics</legend>
-
-            <div className="options-container">
-              {availableTopics.map((topic) => (
-                <button
-                  type="button"
-                  key={topic}
-                  aria-pressed={topics.includes(topic)}
-                  className={`option-btn ${
-                    topics.includes(topic) ? "selected" : ""
-                  }`}
-                  onClick={() => toggleSelection(topic, setTopics)}
-                >
-                  {topic}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <div className="form-group">
-            <label htmlFor="difficulty">Difficulty Level</label>
-
-            <select
-              id="difficulty"
-              value={difficulty}
-              onChange={(e) => {
-                setDifficulty(e.target.value);
-                setShowSummary(false);
-              }}
-            >
-              <option value="Easy">Easy</option>
-              <option value="Medium">Medium</option>
-              <option value="Hard">Hard</option>
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="questionCount">
-              Number of Questions
-            </label>
-
-            <select
-              id="questionCount"
-              value={questionCount}
-              onChange={(e) => {
-                setQuestionCount(Number(e.target.value));
-                setShowSummary(false);
-              }}
-            >
-              <option value={3}>3 Questions</option>
-              <option value={5}>5 Questions</option>
-              <option value={10}>10 Questions</option>
-            </select>
-          </div>
-
-          <button
-            type="submit"
-            className="primary-btn"
-            disabled={!isValid}
-          >
-            Review Interview
-          </button>
-        </form>
-
-        {showSummary && (
-          <section className="summary-card">
-            <h2>Interview Summary</h2>
-
-            <p><strong>Roles:</strong> {roles.join(", ")}</p>
-            <p><strong>Skills:</strong> {skills.join(", ")}</p>
-            <p><strong>Topics:</strong> {topics.join(", ")}</p>
-            <p><strong>Difficulty:</strong> {difficulty}</p>
-            <p><strong>Questions:</strong> {questionCount}</p>
-
-            <button className="primary-btn" disabled>
-              Start Interview
-            </button>
-          </section>
-        )}
+        <p>
+          <strong>Questions:</strong> {questionCount}
+        </p>
       </div>
+
+      <button
+        type="button"
+        className="start-button"
+        onClick={handleStartInterview}
+        disabled={
+          loading ||
+          selectedRoles.length === 0 ||
+          selectedSkills.length === 0 ||
+          selectedTopics.length === 0
+        }
+      >
+        {loading
+          ? "Generating Questions..."
+          : "Start Interview"}
+      </button>
+
+      {error && (
+        <p className="error-message" role="alert">
+          {error}
+        </p>
+      )}
+
+      {questions.length > 0 && (
+        <div className="generated-questions">
+          <h2>Generated Questions</h2>
+
+          {questions.map((question, index) => (
+            <div
+              key={question.id}
+              className="question-card"
+            >
+              <h3>Question {index + 1}</h3>
+
+              <p>{question.text}</p>
+
+              <small>
+                {question.topic} | {question.difficulty}
+              </small>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
