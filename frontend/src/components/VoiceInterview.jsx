@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   submitAnswer,
-  endSession
+  endSession,
+  transcribeAudio
 } from "../services/interviewApi";
 
 export default function VoiceInterview({
@@ -19,26 +20,47 @@ export default function VoiceInterview({
     () => localStorage.getItem(draftKey) || ""
   );
 
-  const [listening, setListening] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [audioBlob, setAudioBlob] = useState(null);
 
-  const recognitionRef = useRef(null);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const chunksRef = useRef([]);
+  const timerRef = useRef(null);
   const busyRef = useRef(false);
+  const activeRef = useRef(true);
+
+  const busy =
+    starting || recording || transcribing || loading;
 
   useEffect(() => {
     localStorage.setItem(draftKey, transcript);
   }, [draftKey, transcript]);
 
   useEffect(() => {
+    activeRef.current = true;
+
     return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.onresult = null;
-        recognitionRef.current.onend = null;
-        recognitionRef.current.onerror = null;
-        recognitionRef.current.abort();
+      activeRef.current = false;
+
+      clearTimeout(timerRef.current);
+
+      if (recorderRef.current) {
+        recorderRef.current.onstop = null;
+
+        if (recorderRef.current.state !== "inactive") {
+          recorderRef.current.stop();
+        }
       }
+
+      streamRef.current?.getTracks().forEach(
+        (track) => track.stop()
+      );
 
       window.speechSynthesis?.cancel();
     };
@@ -46,12 +68,8 @@ export default function VoiceInterview({
 
   function speakQuestion() {
     if (!window.speechSynthesis) {
-      setError("Voice playback is unavailable. Read the question.");
+      setError("Voice playback unavailable.");
       return;
-    }
-
-    if (recognitionRef.current) {
-      recognitionRef.current.abort();
     }
 
     window.speechSynthesis.cancel();
@@ -68,89 +86,188 @@ export default function VoiceInterview({
 
     utterance.onerror = () => {
       setSpeaking(false);
-      setError("Voice playback interrupted. You can repeat the question.");
     };
 
     window.speechSynthesis.speak(utterance);
   }
 
-  function startListening() {
-    if (recognitionRef.current || listening || loading) return;
+  async function convertAudio(blob) {
+    if (busyRef.current) return;
 
-    const SpeechRecognition =
-      window.SpeechRecognition ||
-      window.webkitSpeechRecognition;
+    busyRef.current = true;
+    setTranscribing(true);
+    setError("");
 
-    if (!SpeechRecognition) {
-      setError(
-        "Speech recognition is unsupported. Use Chrome or type your answer."
+    try {
+      const text = await transcribeAudio(
+        session.sessionId,
+        blob
       );
-      return;
+
+      if (activeRef.current) {
+        setTranscript((previous) =>
+          `${previous} ${text}`.trim().slice(0, 20000)
+        );
+
+        setAudioBlob(null);
+      }
+    } catch (error) {
+      if (activeRef.current) {
+        setError(
+          error.message +
+          " Retry transcription or type your answer."
+        );
+      }
+    } finally {
+      busyRef.current = false;
+
+      if (activeRef.current) {
+        setTranscribing(false);
+      }
     }
+  }
+
+  async function startRecording() {
+    if (busy || busyRef.current || recorderRef.current) return;
+
+    setError("");
+    setStarting(true);
+    setAudioBlob(null);
 
     window.speechSynthesis?.cancel();
     setSpeaking(false);
-    setError("");
-
-    const recognition = new SpeechRecognition();
-
-    recognition.lang = "en-US";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-
-    const previousText = transcript;
-
-    recognition.onstart = () => {
-      setListening(true);
-    };
-
-    recognition.onresult = (event) => {
-      let spokenText = "";
-
-      for (let i = 0; i < event.results.length; i++) {
-        spokenText += event.results[i][0].transcript + " ";
-      }
-
-      setTranscript(
-        `${previousText} ${spokenText}`.trim()
-      );
-    };
-
-    recognition.onerror = (event) => {
-      setListening(false);
-
-      if (event.error !== "aborted") {
-        setError(
-          `Microphone error: ${event.error}. Retry or type your answer.`
-        );
-      }
-    };
-
-    recognition.onend = () => {
-      setListening(false);
-      recognitionRef.current = null;
-    };
-
-    recognitionRef.current = recognition;
 
     try {
-      recognition.start();
-    } catch {
-      recognitionRef.current = null;
-      setListening(false);
-      setError("Could not start microphone. Please retry.");
+      if (
+        !navigator.mediaDevices?.getUserMedia ||
+        !window.MediaRecorder
+      ) {
+        throw new Error(
+          "Audio recording is unsupported in this browser."
+        );
+      }
+
+      const stream =
+        await navigator.mediaDevices.getUserMedia({
+          audio: true
+        });
+
+      if (!activeRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4"
+      ];
+
+      const mimeType = preferredTypes.find(
+        (type) => MediaRecorder.isTypeSupported(type)
+      );
+
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : {}
+      );
+
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        clearTimeout(timerRef.current);
+
+        stream.getTracks().forEach(
+          (track) => track.stop()
+        );
+
+        recorderRef.current = null;
+        streamRef.current = null;
+
+        if (!activeRef.current) return;
+
+        setRecording(false);
+
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || mimeType || "audio/webm"
+        });
+
+        if (!blob.size) {
+          setError("No audio recorded. Please try again.");
+          return;
+        }
+
+        if (blob.size > 10 * 1024 * 1024) {
+          setError("Recording is too large. Record a shorter answer.");
+          return;
+        }
+
+        setAudioBlob(blob);
+
+        await convertAudio(blob);
+      };
+
+      recorder.onerror = () => {
+        setError("Recording failed. Please try again.");
+
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      };
+
+      recorder.start();
+
+      setRecording(true);
+
+      timerRef.current = setTimeout(() => {
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      }, 120000);
+
+    } catch (error) {
+      streamRef.current?.getTracks().forEach(
+        (track) => track.stop()
+      );
+
+      streamRef.current = null;
+      recorderRef.current = null;
+
+      setError(
+        error.name === "NotAllowedError"
+          ? "Microphone permission denied. Allow access and retry."
+          : error.message
+      );
+
+      setRecording(false);
+    } finally {
+      setStarting(false);
     }
   }
 
-  function stopListening() {
-    recognitionRef.current?.stop();
+  function stopRecording() {
+    const recorder = recorderRef.current;
+
+    if (recorder?.state === "recording") {
+      recorder.stop();
+    }
   }
 
   async function saveAnswer(skipped = false) {
-    if (busyRef.current) return;
+    if (busy || busyRef.current) return;
 
     if (!skipped && !transcript.trim()) {
-      setError("Please provide an answer or skip the question.");
+      setError("Please provide an answer.");
       return;
     }
 
@@ -174,7 +291,9 @@ export default function VoiceInterview({
 
       onUpdate(updatedSession);
     } catch (error) {
-      setError(error.message + ". Your draft has been preserved.");
+      setError(
+        error.message + ". Your transcript has been preserved."
+      );
     } finally {
       busyRef.current = false;
       setLoading(false);
@@ -182,11 +301,9 @@ export default function VoiceInterview({
   }
 
   async function finishInterview() {
-    if (busyRef.current) return;
+    if (busy || busyRef.current) return;
 
-    if (!window.confirm("Are you sure you want to end the interview?")) {
-      return;
-    }
+    if (!window.confirm("End this interview?")) return;
 
     busyRef.current = true;
     setLoading(true);
@@ -198,6 +315,7 @@ export default function VoiceInterview({
       );
 
       localStorage.removeItem(draftKey);
+
       onUpdate(updatedSession);
     } catch (error) {
       setError(error.message);
@@ -208,11 +326,12 @@ export default function VoiceInterview({
   }
 
   const progress =
-    (session.currentQuestionIndex / session.questions.length) * 100;
+    (session.currentQuestionIndex /
+      session.questions.length) * 100;
 
   return (
     <div className="interview-container">
-      <h1>Voice Interview</h1>
+      <h1>AI Voice Interview</h1>
 
       <p className="subtitle">
         Question {session.currentQuestionIndex + 1} of{" "}
@@ -236,36 +355,55 @@ export default function VoiceInterview({
 
       <div className="voice-status" aria-live="polite">
         {loading
-          ? "Saving answer..."
-          : listening
-            ? "Listening to your answer..."
-            : speaking
-              ? "Interviewer is speaking..."
-              : "Ready"}
+          ? "Saving..."
+          : starting
+            ? "Requesting microphone access..."
+            : transcribing
+              ? "AI is converting your audio to text..."
+              : recording
+                ? "Recording your answer..."
+                : speaking
+                  ? "Interviewer is speaking..."
+                  : "Ready"}
       </div>
 
       <div className="actions">
         <button
           onClick={speakQuestion}
-          disabled={loading || listening}
+          disabled={busy}
         >
-          {speaking ? "Repeat Question" : "Listen to Question"}
+          Listen / Repeat Question
         </button>
 
         <button
-          onClick={startListening}
-          disabled={listening || loading || speaking}
+          onClick={startRecording}
+          disabled={busy || speaking}
         >
           Start Microphone
         </button>
 
         <button
-          onClick={stopListening}
-          disabled={!listening}
+          onClick={stopRecording}
+          disabled={!recording}
         >
           Stop Microphone
         </button>
       </div>
+
+      <p className="subtitle">
+        Record up to 2 minutes. Audio is sent to Gemini
+        for transcription when you stop recording.
+        Use synthetic interview answers for this demo.
+      </p>
+
+      {audioBlob && !transcribing && (
+        <button
+          onClick={() => convertAudio(audioBlob)}
+          disabled={busy}
+        >
+          Retry Transcription
+        </button>
+      )}
 
       <label htmlFor="transcript">
         <strong>Your Answer / Transcript</strong>
@@ -273,29 +411,33 @@ export default function VoiceInterview({
 
       <textarea
         id="transcript"
-        value={transcript}
-        onChange={(e) => setTranscript(e.target.value)}
-        placeholder="Speak using the microphone or type your answer..."
         rows={8}
         maxLength={20000}
-        disabled={loading || listening}
+        value={transcript}
+        disabled={busy}
+        onChange={(event) =>
+          setTranscript(event.target.value)
+        }
+        placeholder="Record your answer or type here..."
       />
 
       {error && (
-        <p className="error-message" role="alert">{error}</p>
+        <p className="error-message" role="alert">
+          {error}
+        </p>
       )}
 
       <button
         className="start-button"
-        disabled={loading || listening || !transcript.trim()}
+        disabled={busy || !transcript.trim()}
         onClick={() => saveAnswer(false)}
       >
-        {loading ? "Please wait..." : "Submit Answer"}
+        Submit Answer
       </button>
 
       <div className="actions">
         <button
-          disabled={loading || listening}
+          disabled={busy}
           onClick={() => saveAnswer(true)}
         >
           Skip Question
@@ -303,7 +445,7 @@ export default function VoiceInterview({
 
         <button
           className="danger-button"
-          disabled={loading || listening}
+          disabled={busy}
           onClick={finishInterview}
         >
           End Interview

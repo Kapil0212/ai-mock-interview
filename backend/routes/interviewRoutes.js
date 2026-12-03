@@ -1,4 +1,6 @@
 import express from "express";
+import multer from "multer";
+
 import { getQuestions } from "../providers/questionProvider.js";
 
 import {
@@ -17,7 +19,19 @@ import {
   evaluateSession
 } from "../services/evaluationService.js";
 
+import {
+  transcribeAudio
+} from "../services/transcriptionService.js";
+
 const router = express.Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+    files: 1
+  }
+});
 
 const roles = [
   "Frontend Developer",
@@ -211,6 +225,65 @@ router.post("/sessions/:sessionId/evaluate", async (req, res) => {
   } catch (error) {
     handleError(res, error);
   }
+});
+
+router.post("/sessions/:sessionId/transcribe", (req, res) => {
+  upload.single("audio")(req, res, async (uploadError) => {
+    if (uploadError) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid audio upload or file exceeds 10 MB."
+      });
+    }
+
+    try {
+      const session = await getSession(req.params.sessionId);
+
+      if (session.status !== "in_progress") {
+        return res.status(400).json({
+          success: false,
+          message: "Interview is already completed"
+        });
+      }
+
+      const allowedTypes = [
+        "audio/webm",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/wav",
+        "audio/mpeg"
+      ];
+
+      if (
+        !req.file ||
+        !req.file.size ||
+        !allowedTypes.includes(req.file.mimetype.split(";")[0])
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Missing or unsupported audio file."
+        });
+      }
+
+      const transcript = await transcribeAudio(req.file);
+
+      res.json({
+        success: true,
+        transcript
+      });
+    } catch (error) {
+      console.error(error.message);
+
+      res.status(
+        error.message === "Session not found" ? 404 : 502
+      ).json({
+        success: false,
+        message: error.message.startsWith("Transcription failed")
+          ? error.message
+          : "Audio transcription unavailable. Please retry."
+      });
+    }
+  });
 });
 
 export default router;

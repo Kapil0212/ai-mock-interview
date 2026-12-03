@@ -67,3 +67,26 @@ export async function evaluateSession(id) {
 
   return data.evaluation;
 }
+
+export async function transcribeAudio(id, audioBlob) {
+  const formData = new FormData();
+
+  formData.append("audio", audioBlob, "answer");
+
+  const response = await fetch(
+    `${API_URL}/api/interview/sessions/${id}/transcribe`,
+    {
+      method: "POST",
+      body: formData,
+      signal: AbortSignal.timeout(90000)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+    throw new Error(data.message || "Audio transcription failed");
+  }
+
+  return data.transcript;
+}
