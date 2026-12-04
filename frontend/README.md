@@ -130,9 +130,8 @@ Create a .env file using .env.example.
 
 Configure the Gemini API key and Firebase credentials.
 
-Firebase credentials can be provided through the
-FIREBASE_SERVICE_ACCOUNT environment variable or a local
-serviceAccountKey.json file inside the backend directory.
+Set `FIREBASE_SERVICE_ACCOUNT` to the complete Firebase service-account JSON
+in the backend environment.
 
 Never commit these credentials.
 

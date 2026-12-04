@@ -125,11 +125,12 @@ PORT=5000
 CLIENT_URL=http://localhost:5173
 GEMINI_API_KEY=your_api_key
 GEMINI_MODEL=gemini-3.5-flash-lite
+FIREBASE_SERVICE_ACCOUNT=your_service_account_json
 ```
 
-Configure Firebase credentials using either the
-`FIREBASE_SERVICE_ACCOUNT` environment variable or a
-local `serviceAccountKey.json` file inside the backend directory.
+Set `FIREBASE_SERVICE_ACCOUNT` to the complete Firebase service-account JSON.
+Use a newly generated credential in your deployment environment, such as
+Render's environment settings.
 
 Never commit API keys or Firebase credentials.
 
